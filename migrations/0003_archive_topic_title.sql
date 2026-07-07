@@ -1,0 +1,21 @@
+-- Archive-topic title tracking: stores the title the LIVE Telegram forum topic currently carries,
+-- so the resolver can lazily rename the topic when the chat's display name evolves. Topic titles
+-- are otherwise set once at creation, which happens BEFORE the first profile enrichment for a
+-- first-contact chat — without this column such a topic (e.g. a WeChat official account outside
+-- every roster) keeps its bare-id title forever.
+--
+-- NULL = the row predates this migration (the live title was never recorded). The lazy sync treats
+-- NULL as "differs" and backfills on the chat's next bridged message; renaming a topic to the name
+-- it already has comes back as 400 TOPIC_NOT_MODIFIED, which the sender treats as success.
+--
+-- Unlike 0002 this migration is NOT idempotent: SQLite's ALTER TABLE ... ADD COLUMN has no
+-- IF NOT EXISTS form, so re-running it against a DB already carrying the column fails.
+--
+-- ROLLBACK NOTE: to roll the BINARY back past this migration (sqlx VersionMissing otherwise),
+-- run BOTH statements:
+--   DELETE FROM _sqlx_migrations WHERE version = 3;
+--   ALTER TABLE archive_topic DROP COLUMN title;
+-- The first keeps the old binary bootable; the second drops the column so the NEXT upgrade re-runs
+-- this migration cleanly (ADD COLUMN cannot re-apply over a surviving column). The old binary
+-- never reads the column, so the DROP is for the re-upgrade path, not the rollback itself.
+ALTER TABLE archive_topic ADD COLUMN title TEXT;

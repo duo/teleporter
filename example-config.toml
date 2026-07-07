@@ -1,14 +1,213 @@
-[telegram]
-admin_id = 11111
-api_id = 22222
-api_hash = "33333"
-bot_token = "44444"
-proxy_url = "socks5://locahost:7891"
-enable_search = false
+# TelePorter configuration
+# Copy this file to config.toml and fill in real values.
 
-[onebot]
-addr = "0.0.0.0:12345"
-token = "test"
+[store]
+database_url = "sqlite://teleporter.db"
+# Connection-pool size. SQLite allows only ONE writer, but WAL allows concurrent readers, so a value
+# > 1 lets message resolve (DB reads) run while a bulk refresh writes (kills the post-restart resolve
+# stall). Writes still serialize on the single writer, so raise busy_timeout_secs alongside it.
+# max_connections = 1
+# Lock-acquisition retry window before a write fails with SQLITE_BUSY. Raise it when max_connections
+# > 1 so concurrent writers wait instead of erroring under a startup write burst. Default 5s.
+# busy_timeout_secs = 5
+# create_if_missing = true
+# File databases use WAL + synchronous=NORMAL (fsync only at checkpoint, not per commit). This is the
+# documented safe WAL pairing and keeps bulk roster upserts off the message critical path.
+# journal_mode = "wal"
 
-[general]
-log_level = "info"
+# [runtime]
+# Opt-in age-based retention for the message_mapping (reply-mapping) table, in days; must
+# be > 0. Unset (default) = never prune. When set, a background job deletes mappings older
+# than this many days every ~6 hours (first pass ~1 minute after startup). Pruned messages
+# can no longer be resolved as reply targets — replies referencing them degrade to plain
+# messages without a reply link.
+# message_mapping_retention_days = 90
+
+[http]
+bind_addr = "127.0.0.1:8080"
+
+[http.onebot]
+# bearer_token = "change-me"
+# call_timeout_secs = 30
+# Max size (bytes) of a single inbound OneBot WS message / frame. Caps a buffered frame — including a
+# `base64://` inline-media payload (e.g. a WeChat video with no CDN url) — so an oversized inbound
+# message is rejected at the protocol layer. Defaults: 64 MiB message / 16 MiB frame. Raising them
+# lets a larger inbound frame be RECEIVED (so it degrades to a placeholder instead of tearing down the
+# connection) at the cost of higher per-connection inbound memory; to also DELIVER larger media, raise
+# `media_max_download_bytes` below too. Each must be > 0 and the frame size must not exceed the message
+# size. NOTE: the frame cap bites per-frame — if the peer sends a large media as a single frame, set
+# ws_max_frame_bytes equal to ws_max_message_bytes (e.g. both 268435456 = 256 MiB).
+# ws_max_message_bytes = 67108864
+# ws_max_frame_bytes = 16777216
+# Max DECODED bytes for an inbound (remote -> Telegram) OneBot media download (get_image / get_file /
+# get_record / CDN url). Default 64 MiB; must be > 0. This is what actually caps deliverable media —
+# raising the WS caps above only lets the frame be received; this lets it be downloaded + delivered
+# (stay within Telegram's own upload limit). Counterpart of [telegram.media].max_download_bytes.
+# media_max_download_bytes = 67108864
+# Max serialized outbound JSON frame (Telegram→OneBot), including inline base64. Default 64 MiB.
+# The Telegram download default is derived as (this − 64 KiB) × 3/4. Must be ≥ 65540
+# and small enough that one max-size media's raw+base64 fits in u32 (~2.2 GiB frame).
+# The per-endpoint resident pool grows with this: max(256 MiB, 2 × (raw + base64)).
+# outbound_max_wire_frame_bytes = 67108864
+
+[telegram.client]
+admin_id = 123456789
+api_id = 12345
+api_hash = "your-api-hash"
+bot_token = "123456:your-bot-token"
+# bot_username = "teleporter_bot"
+# session_path = "bot.session"
+# catch_up = true
+# update_queue_limit = 100
+
+[telegram.management]
+chat_id = -1001234567890
+# topic_id = 1
+
+# [telegram.media]
+# max_concurrent_downloads = 4
+# request_interval_millis = 50
+# Max bytes a single Telegram media download may buffer in memory; must be > 0.
+# Enforced while streaming; over-cap downloads fast-fail instead of OOMing. Default is the
+# OneBot inline raw cap (~48 MiB): the largest file that still fits in the 64 MiB outbound
+# JSON frame after base64. Raising above that cap is rejected at startup — raise
+# `[http.onebot].outbound_max_wire_frame_bytes` first if the peer's WS limit allows.
+# max_download_bytes = 50282496
+# Wall-clock deadline (seconds) for a single Telegram media download. A download runs inline on the
+# per-chat delivery lane, so a hung fetch blocks every later message from that chat until it elapses;
+# a lower value fails a stalled sticker/file faster (a tg->remote media failure does NOT relay a
+# placeholder to remote — it replies "send failed" on the Telegram side instead). Clamped to >= 1.
+# Default 45.
+# download_timeout_secs = 45
+# Geometry / frame rate of the GIF an animated sticker (webm video sticker, .tgs Lottie sticker) is
+# rendered to for the remote. Larger/faster = smoother but bigger files. Both clamp to >= 1.
+# sticker_gif_max_side = 256
+# sticker_gif_fps = 15
+
+# [refresh]
+# avatar_limit = 500
+# avatar_max_concurrent_downloads = 4
+# avatar_request_interval_millis = 100
+# avatar_max_bytes = 5242880
+# Reject avatar/media URLs that resolve to loopback/private/link-local/cloud-metadata addresses
+# (SSRF protection); applies to BOTH avatar and OneBot media downloads. Set to false to disable
+# screening entirely (only if your OneBot/avatar server is on a private LAN).
+# avatar_block_private_hosts = true
+# Additive CIDR allowlist for the SSRF guard: addresses inside these ranges are permitted even when
+# otherwise blocked, WITHOUT disabling protection for every other internal range. The intended use
+# is a router-level fake-ip proxy (clash/mihomo) that resolves public CDNs (qpic.cn/qlogo.cn) into
+# its fake-ip pool (typically inside the 198.18.0.0/15 benchmarking range) — so allowlist that pool
+# and images/avatars fetch while loopback, RFC1918, and cloud metadata (169.254.169.254) stay
+# blocked. (Match your proxy's actual fake-ip-range.) Governs both avatar and OneBot media. Entries
+# MUST be CIDRs with a prefix (a bare IP or malformed entry aborts startup). Ignored when
+# avatar_block_private_hosts = false. WARNING: a broad prefix (e.g. "0.0.0.0/0", "10.0.0.0/8")
+# re-exposes internal/LAN/metadata addresses — list only the narrow range you need.
+# ssrf_allowed_cidrs = ["198.18.0.0/15"]
+# Periodic full refresh of every connected endpoint (friends + groups, names + avatars) on top of
+# the per-connect refresh. Picks up groups/contacts renamed or re-avatared on the remote platform
+# while the bridge stays connected, without waiting for a reconnect. Default 360 (6h); set 0 to
+# disable. Note: OneBot group message events do not carry the group name, so names come only from
+# these refreshes (get_group_info/get_group_list) — a group with no name on the platform will keep
+# falling back to its id.
+# refresh_interval_minutes = 360
+# Message-triggered re-fetch of a group's name/avatar is rate-limited to at most once per this many
+# minutes per group, so a group that is genuinely unnamed upstream doesn't call get_group_info on
+# every message. Default 60; set 0 to disable the throttle (every message may re-fetch a missing
+# name/avatar).
+# chat_lookup_throttle_minutes = 60
+# Grace period before the per-(re)connect refresh starts, so a freshly connected endpoint lets its
+# catch-up message backlog drain on full resources first instead of contending with a bulk
+# roster+avatar refresh (which serializes on the single SQLite writer and inflates first-message
+# latency right after a restart). Default 15; set 0 to refresh immediately on connect (legacy
+# behavior). Does not affect the periodic full refresh above.
+# startup_refresh_delay_seconds = 15
+
+# [refresh.custom_emoji]
+# enabled = false
+# bot_username = "teleporter_bot"
+# total_slots is a DENSITY CEILING — the MAX number of senders that can be badged — NOT safety
+# headroom. Avatars are packed densely into Telegram sticker sets at 200 slots/set, so a peer takes
+# the next free slot (set 0 fills before set 1) and only the first peer of each set creates a set.
+# Therefore total_slots/200 is the max number of sticker sets, and Telegram heavily rate-limits set
+# creation — so size this to your expected badged-sender count, NOT a giant number (e.g. 200000
+# would imply up to 1000 sets and is rejected-with-a-warning territory; a few thousand is typical).
+# When the pool fills, new senders are not badged and a WARN/alert tells you to raise this value.
+# total_slots = 1000
+# limit = 500
+# sticker_emoji = "🙂"
+# set_title_prefix = "TelePorter Custom Emoji"
+
+# Remote sender rules (filter / collapse / rename) are no longer configured here. They are managed at
+# runtime from Telegram with the `/rule` command (stored in the DB, applied without a restart). The
+# old `[[rules.remote_sender]]` config section has been removed; any such section will now fail to
+# parse (unknown field).
+
+# [logging]
+# level = "info"
+# stdout = true
+# # `level` is an env_logger-style spec (comma-separated per-target directives). Examples:
+# #   level = "info, teleporter=debug"                    # app debug (metadata only; NO msg content)
+# #   level = "info, teleporter=debug, onebot_wire=debug" # ALSO dump raw OneBot WS frames both ways
+# # `onebot_wire=debug` is an OPT-IN raw-frame trace of the OneBot websocket (inbound events + API
+# # responses, and outbound actions). It logs full message CONTENT (truncated to 4096 chars/frame),
+# # so leave it OFF unless actively debugging; the normal `teleporter=debug` never logs content.
+
+# [logging.file]
+# enabled = false
+# directory = "logs"
+# rotation = "daily"
+# # rotation = "size"
+# # size_bytes = 10485760
+# keep_files = 14
+
+# [diagnostics]
+# log = true
+# telegram_notify = false
+
+# Per-message stage-timing diagnostics. When `trace_timing` is on, each bridged message emits one
+# INFO line (module `teleporter::services::timing`) breaking down its wall-clock by stage, for both
+# directions, e.g.:
+#   dir=remote->tg id=4823 outcome=delivered total=8123ms recv=0ms lane_wait=12ms \
+#     resolve=2210ms (archive_topic=2180ms) policy=0ms enrich=540ms (download=470ms transcode=18ms) \
+#     render=1ms deliver=5360ms (flood_wait=5000ms) store=3ms effects=2ms residual=1ms src=rm:42:901
+# Field glossary:
+#   recv        ingress read -> post-normalize (parse/normalize CPU; excludes OS socket-buffer time)
+#   lane_wait   enqueue -> lane-worker start (per-source FIFO queue time; remote->tg also folds in the
+#               pre-lane chat-key upsert)
+#   resolve/reserve/enrich/render/deliver/store   disjoint per-stage wall-clock
+#   (archive_topic=...)   sync Telegram createForumTopic RPC inside remote->tg resolve (first contact)
+#   enrich.(queue|download|transcode)   additive sub-buckets; `queue` = semaphore + 50ms pacing wait
+#               (NOT work); multi-media show `×N[max=..]`
+#   deliver.(flood_wait=.. )   mandated 420 FLOOD_WAIT sleeps, isolated from genuine send latency
+#   effects     post-pipeline notify/diagnostic execution (can itself send)
+#   residual    total - lane_wait - sum(stages) - effects (large => unmeasured await)
+# Disabled by default (a true no-op: no clock reads, no allocation). Set `trace_timing_slow_ms` to
+# emit only messages whose total is at least that many ms (slow-only mode); omit it to emit every
+# message.
+# [telemetry]
+# trace_timing = false
+# trace_timing_slow_ms = 800
+
+# Content-addressed cache for sticker/emoji transcodes (BOTH directions). The same 表情 recurs
+# heavily, so caching turns a repeat conversion (rlottie render, ffmpeg subprocess, multi-pass
+# lossless re-encode) into a single file read. Keyed by a hash of the transform kind + version +
+# runtime params + the raw input bytes, so changing the sticker GIF geometry (`[telegram.media]
+# .sticker_gif_max_side`/`sticker_gif_fps`) or the media cap invalidates affected entries
+# automatically (the key changes; stale files orphan). Voice (ogg/wav) is NOT cached — it doesn't
+# recur. Eviction is IN-PROCESS: a supervised background sweep trims the directory to `max_bytes`
+# (oldest first), so it ships in the binary (no host cron) and is drained on shutdown. Enabled by
+# default.
+# [transcode_cache]
+# enabled = true
+# # Cache directory (relative to the working dir => /data/transcode-cache in the container, alongside
+# # the DB). Must be on a PERSISTENT volume so entries survive restarts/redeploys — that cross-restart
+# # reuse is the whole point.
+# dir = "transcode-cache"
+# # Outputs larger than this are delivered but NOT cached (a one-off giant GIF shouldn't dominate the
+# # budget and is unlikely to recur). Default 8 MiB.
+# single_entry_max_bytes = 8388608
+# # Total on-disk budget; the background sweep trims back to this, deleting oldest-mtime first. Set 0
+# # to disable the sweep (unbounded — you then bound it yourself). Default 2 GiB.
+# max_bytes = 2147483648
+# # Seconds between eviction sweeps. Default 900 (15 min).
+# sweep_interval_secs = 900

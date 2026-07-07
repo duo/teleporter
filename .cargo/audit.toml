@@ -1,0 +1,11 @@
+# cargo-audit configuration (read by the CI `audit` job and local `cargo audit` runs).
+
+[advisories]
+ignore = [
+    # RUSTSEC-2023-0071 (rsa: Marvin timing sidechannel). Lockfile residue only: `rsa` enters
+    # Cargo.lock via sqlx-mysql, which this crate never enables (sqlite-only build —
+    # `cargo tree -i rsa --all-features --target all` prints nothing), and the advisory has no
+    # fixed upgrade to bump to. The binary also performs no RSA private-key operations (MTProto
+    # encrypts to Telegram's public keys), so the sidechannel has no oracle here even if built.
+    "RUSTSEC-2023-0071",
+]

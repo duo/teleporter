@@ -1,87 +1,55 @@
 [package]
 name = "teleporter"
-version = "0.0.3"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
-anyhow = { version = "1.0.97", default-features = false, features = ["std"] }
-tracing = { version = "0.1.41", default-features = false, features = ["std"] }
-tracing-appender = { version = "0.2.3", default-features = false }
-tracing-subscriber = { version = "0.3", default-features = false, features = [
-    "std",
-    "ansi",
-    "tracing-log",
-] }
-tracing-log = { version = "0.2.0", default-features = false, features = [
-    "std",
-    "log-tracer",
-] }
-config = { version = "0.15.11", default-features = false, features = ["toml"] }
-phf = { version = "0.11.3", features = ["macros"] }
-chrono = { version = "0.4.40", default-features = false, features = ["std"] }
-governor = { version = "0.8.1", default-features = false, features = [
-    "std",
-    "dashmap",
-] }
-dashmap = { version = "6.1.0", default-features = false }
-futures-util = { version = "0.3.31", default-features = false }
-flate2 = { version = "1.1.0" }
-rand = { version = "0.9.0", default-features = false, features = [
-    "std",
-    "std_rng",
-] }
-base64 = { version = "0.22.1", default-features = false }
-uuid = { version = "1.16.0", default-features = false, features = [
-    "v4",
-    "std",
-] }
-html-escape = { version = "0.2.13" }
-percent-encoding = { version = "2.3.1", default-features = false }
-regex = { version = "1.11.1", default-features = false }
-tempfile = { version = "3.19.0" }
-infer = { version = "0.19.0", default-features = false, features = ["std"] }
-mime_guess = { version = "2.0.5", default-features = false }
-rgb = { version = "0.8.50", default-features = false }
-image = { version = "0.25.5" }
-webp = { version = "0.3.0" }
-gif = { version = "0.13.1" }
-rlottie = { version = "0.5.2" }
-serde = { version = "1.0.219", default-features = false }
-serde_json = { version = "1.0.140", default-features = false, features = [
-    "std",
-] }
-serde_json_path = { version = "0.7.2", default-features = false }
-sea-orm = { version = "1.1.7", default-features = false, features = [
-    "runtime-tokio-rustls",
-    "macros",
-    "sqlx-sqlite",
-] }
-sea-orm-migration = { version = "1.1.7", default-features = false }
-tokio = { version = "1.43.0", default-features = false, features = [
-    "macros",
-    "fs",
-    "process",
-    "signal",
-    "rt-multi-thread",
-] }
-tokio-tungstenite = { version = "0.26.2" }
-reqwest = { version = "0.12.15", default-features = false, features = [
-    "native-tls",
-    "stream",
-] }
-grammers-tl-types = { git = "https://github.com/Lonami/grammers", default-features = false }
-grammers-client = { git = "https://github.com/Lonami/grammers", default-features = false, features = [
-    "html",
-    "proxy",
-] }
-tantivy = { version = "0.22.0", default-features = false, features = [
-    "mmap",
-    "stopwords",
-    "zstd-compression",
-] }
-tantivy-jieba = "0.11.0"
-aho-corasick = "1.1.3"
-lazy_static = "1.5.0"
+# Lock-free atomic swap of the in-memory sender-rule snapshot: the message hot path reads it per
+# message; the `/rule` command rebuilds and stores a new snapshot on each mutation.
+arc-swap = "1"
+axum = { version = "0.8.9", features = ["ws"] }
+flate2 = "1"
+flexi_logger = "0.31"
+futures-util = "0.3.32"
+gif = "0.13"
+# Pinned to codeberg master @927b186 (TL LAYER 227), bumped from the previous
+# 0e16ab7 (LAYER 225) to pick up the MTProto rich-messages surface
+# (messages.sendMessage.rich_message:InputRichMessage, Message.rich_message, etc.).
+# Album spoilers additionally rely on 927b186's send_album behavior: its member-rewrite loop
+# re-registers UploadedPhoto/PhotoExternal (dropping the spoiler flag) but passes an
+# already-registered InputMedia::Photo through UNTOUCHED — the sender pre-registers album photos
+# for exactly that reason. When bumping the pin, re-check the rewrite loop in
+# grammers-client/src/client/messages.rs (send_album) still leaves InputMedia::Photo alone.
+grammers-client = { git = "https://codeberg.org/Lonami/grammers", rev = "927b1860a48821fef139809b5f569f3b2c8e30b9", default-features = false, features = ["html"] }
+grammers-session = { git = "https://codeberg.org/Lonami/grammers", rev = "927b1860a48821fef139809b5f569f3b2c8e30b9", default-features = false, features = ["sqlite-storage"] }
+grammers-tl-types = { git = "https://codeberg.org/Lonami/grammers", rev = "927b1860a48821fef139809b5f569f3b2c8e30b9", default-features = false }
+image = { version = "0.25.5", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+# CIDR parse + family-strict `IpNet::contains` for the SSRF allowlist (already in the tree via the
+# reqwest/hickory stack; promoted to a direct dep so the allowlist isn't hand-rolling subnet masks).
+ipnet = "2"
+log = "0.4"
+# Guess a document's MIME from its filename when building spoiler media as raw TL types (grammers'
+# high-level builders compute this internally but hardcode spoiler=false; already in the tree via
+# grammers, promoted to a direct dep). Without the right MIME a spoiler'd video renders as a file.
+mime_guess = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+# Renders Telegram animated stickers (.tgs, gzipped Lottie) to GIF. Binds the system rlottie C
+# library (alpine `rlottie-dev`, Debian/Ubuntu `librlottie-dev`); ffmpeg cannot decode Lottie.
+rlottie = "0.5.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+base64 = "0.22"
+tempfile = "3"
+toml = "0.8"
 
-[target.'cfg(not(target_env = "msvc"))'.dependencies]
-tikv-jemallocator = "0.6.0"
+[dev-dependencies]
+# test-util enables tokio::test(start_paused) so flood-wait sleeps run on virtual time.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util", "time"] }
+tower = { version = "0.5.3", features = ["util"] }
+# Real WebSocket client for the OneBot ConnectionActor end-to-end integration tests. Pinned to the
+# version already in the lock graph (axum's tungstenite), so no new download.
+tokio-tungstenite = "0.29"

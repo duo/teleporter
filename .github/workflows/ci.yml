@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [master, rewrite-core, v2]
+  pull_request:
+    branches: [master, v2]
+
+env:
+  CARGO_TERM_COLOR: always
+  # --allow-multiple-definition mirrors the Dockerfile release build: libsqlite3-sys (sqlx-sqlite,
+  # bundled) and libsql-ffi (grammers-session sqlite-storage) each carry their own SQLite and their
+  # sqlite3_* symbols collide on Linux linkers (rust-lld here, GNU ld in the image); macOS ld64
+  # demotes the collision to a warning, which is why local `cargo test` never sees it.
+  RUSTFLAGS: -Dwarnings -C link-arg=-Wl,--allow-multiple-definition
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # System deps the tests need: the rlottie crate (animated .tgs sticker rendering) links the
+      # system rlottie C library via pkg-config (librlottie-dev is in Ubuntu universe), and the
+      # transcode tests shell out to the `ffmpeg` binary. Installing ffmpeg explicitly removes the
+      # reliance on it being preinstalled on the runner image (and keeps the in-code comment honest).
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y librlottie-dev pkg-config ffmpeg
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked
+
+      - name: Test
+        run: cargo test --locked
+
+      # The default run skips #[ignore]d tests. The only one is the bridge-HTTP smoke test, which
+      # binds an ephemeral 127.0.0.1 listener and shuts down immediately (no token / live deps), so
+      # it is deterministic on the runner — run it explicitly rather than letting it rot unexecuted.
+      - name: Test (ignored)
+        run: cargo test --locked -- --ignored
+
+  # RUSTSEC advisories against the locked dependency graph. Known blind spot: RustSec advisories
+  # key on crates.io releases, so the Codeberg git-pinned grammers fork is NOT reliably matched
+  # (neither here nor by GitHub's dependency alerts) — advisories for grammers arrive only by
+  # watching upstream. Ignores (with justification) live in .cargo/audit.toml.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit
+        run: cargo audit
+
+      # The RUSTSEC-2023-0071 (rsa) ignore in .cargo/audit.toml is justified ONLY while `rsa`
+      # stays lockfile residue (sqlx-mysql never enabled, empty inverse tree). Fail the moment it
+      # becomes reachable so the ignore cannot silently outlive its premise.
+      - name: Assert ignored advisories stay unreachable
+        run: |
+          if [ -n "$(cargo tree -i rsa --locked --all-features --target all 2>/dev/null)" ]; then
+            echo "::error::rsa is now reachable in the dependency graph — the RUSTSEC-2023-0071 ignore in .cargo/audit.toml is no longer justified"
+            exit 1
+          fi
+
+  # Smoke-build the release image so the Dockerfile can never silently drift from the dependency
+  # graph again (the git-pinned grammers + libsql-ffi build deps are easy to miss otherwise).
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build release image
+        run: docker build -t teleporter:ci .

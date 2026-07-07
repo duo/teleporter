@@ -1,10 +1,26 @@
 .DS_Store
 
+.agents/
+.codex/
+.claude/
+.cursor/
+.trellis/
+AGENTS.md
+
 *.session
+*.session.old
 *.db
+*.db-shm
+*.db-wal
+*.db.bak
+*.db.bak-*
+*.db.snap
+*.db.snap-shm
+*.db.snap-wal
 config.toml
 /logs
 *.log
 /tantivy
 
 /target
+/transcode-cache
